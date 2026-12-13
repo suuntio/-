@@ -1,0 +1,152 @@
+plugins {
+    id 'java'
+}
+
+group = 'ru.coursework.messenger'
+version = '1.1.0'
+
+repositories {
+    mavenCentral()
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(17)
+    }
+    withSourcesJar()
+}
+
+def javafxVersion = '21.0.9'
+
+configurations {
+    javafxWindowsX64
+    javafxLinuxX64
+    javafxMacosX64
+    javafxMacosAarch64
+}
+
+[configurations.javafxWindowsX64,
+ configurations.javafxLinuxX64,
+ configurations.javafxMacosX64,
+ configurations.javafxMacosAarch64].each {
+    it.canBeConsumed = false
+    it.canBeResolved = true
+    it.transitive = false
+}
+
+dependencies {
+    implementation 'com.google.code.gson:gson:2.15.0'
+    implementation 'org.apache.logging.log4j:log4j-api:2.26.1'
+    runtimeOnly 'org.apache.logging.log4j:log4j-core:2.26.1'
+
+    // Compilation uses JavaFX classes from one platform. Executable JARs below
+    // receive the native JavaFX files for their own target operating system.
+    compileOnly("org.openjfx:javafx-base:${javafxVersion}:win") { transitive = false }
+    compileOnly("org.openjfx:javafx-graphics:${javafxVersion}:win") { transitive = false }
+    compileOnly("org.openjfx:javafx-controls:${javafxVersion}:win") { transitive = false }
+
+    javafxWindowsX64 "org.openjfx:javafx-base:${javafxVersion}:win"
+    javafxWindowsX64 "org.openjfx:javafx-graphics:${javafxVersion}:win"
+    javafxWindowsX64 "org.openjfx:javafx-controls:${javafxVersion}:win"
+
+    javafxLinuxX64 "org.openjfx:javafx-base:${javafxVersion}:linux"
+    javafxLinuxX64 "org.openjfx:javafx-graphics:${javafxVersion}:linux"
+    javafxLinuxX64 "org.openjfx:javafx-controls:${javafxVersion}:linux"
+
+    javafxMacosX64 "org.openjfx:javafx-base:${javafxVersion}:mac"
+    javafxMacosX64 "org.openjfx:javafx-graphics:${javafxVersion}:mac"
+    javafxMacosX64 "org.openjfx:javafx-controls:${javafxVersion}:mac"
+
+    javafxMacosAarch64 "org.openjfx:javafx-base:${javafxVersion}:mac-aarch64"
+    javafxMacosAarch64 "org.openjfx:javafx-graphics:${javafxVersion}:mac-aarch64"
+    javafxMacosAarch64 "org.openjfx:javafx-controls:${javafxVersion}:mac-aarch64"
+
+    testImplementation platform('org.junit:junit-bom:5.14.3')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.compilerArgs += ['-Xlint:all', '-parameters']
+}
+
+tasks.withType(Test).configureEach {
+    useJUnitPlatform()
+    systemProperty 'file.encoding', 'UTF-8'
+    testLogging {
+        events 'passed', 'skipped', 'failed'
+    }
+}
+
+tasks.withType(Javadoc).configureEach {
+    options.encoding = 'UTF-8'
+    options.charSet = 'UTF-8'
+    options.docEncoding = 'UTF-8'
+    options.memberLevel = JavadocMemberLevel.PRIVATE
+    options.addStringOption('Xdoclint:all,-missing', '-quiet')
+}
+
+def commonRuntimeContents = {
+    configurations.runtimeClasspath.collect { it.isDirectory() ? it : zipTree(it) }
+}
+
+tasks.register('serverJar', Jar) {
+    group = 'build'
+    description = 'Builds the platform-independent executable server JAR.'
+    archiveBaseName = 'messenger-server'
+    archiveClassifier = 'all'
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    manifest.attributes(
+            'Main-Class': 'ru.coursework.messenger.server.ServerMain',
+            'Implementation-Version': project.version,
+            'Built-For': 'any-os-java-17')
+    from sourceSets.main.output
+    from commonRuntimeContents
+    exclude 'META-INF/*.SF', 'META-INF/*.DSA', 'META-INF/*.RSA', 'module-info.class'
+}
+
+def registerClientJar = { String taskName, Configuration platformConfiguration,
+                          String platformLabel ->
+    tasks.register(taskName, Jar) {
+        group = 'build'
+        description = "Builds the executable JavaFX client for ${platformLabel}."
+        archiveBaseName = 'messenger-client'
+        archiveClassifier = platformLabel
+        duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+        manifest.attributes(
+                'Main-Class': 'ru.coursework.messenger.client.ClientLauncher',
+                'Implementation-Version': project.version,
+                'Built-For': platformLabel)
+        from sourceSets.main.output
+        from commonRuntimeContents
+        from {
+            platformConfiguration.collect { it.isDirectory() ? it : zipTree(it) }
+        }
+        exclude 'META-INF/*.SF', 'META-INF/*.DSA', 'META-INF/*.RSA', 'module-info.class'
+    }
+}
+
+registerClientJar('clientWindowsX64Jar', configurations.javafxWindowsX64, 'windows-x64')
+registerClientJar('clientLinuxX64Jar', configurations.javafxLinuxX64, 'linux-x64')
+registerClientJar('clientMacosX64Jar', configurations.javafxMacosX64, 'macos-x64')
+registerClientJar('clientMacosAarch64Jar', configurations.javafxMacosAarch64, 'macos-aarch64')
+
+tasks.register('clientJar') {
+    group = 'build'
+    description = 'Compatibility alias: builds the Windows x64 client.'
+    dependsOn 'clientWindowsX64Jar'
+}
+
+tasks.register('crossPlatformJars') {
+    group = 'build'
+    description = 'Builds server and all four platform-specific client JARs.'
+    dependsOn 'serverJar', 'clientWindowsX64Jar', 'clientLinuxX64Jar',
+            'clientMacosX64Jar', 'clientMacosAarch64Jar'
+}
+
+tasks.register('courseworkBuild') {
+    group = 'build'
+    description = 'Runs tests and builds cross-platform JAR files and JavaDoc.'
+    dependsOn 'test', 'crossPlatformJars', 'javadoc'
+}
